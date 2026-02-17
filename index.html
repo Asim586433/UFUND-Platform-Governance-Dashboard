@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>UFUND Platform · Governance Dashboard</title>
+    <!-- Tailwind via CDN + a touch of custom style for charts/grid -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Font Awesome for icons (clean, professional) -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+    <!-- simple chart placeholder style (just for demo) -->
+    <style>
+        /* simulate chart bars */
+        .chart-bar { background: linear-gradient(90deg, #3b82f6 0%, #60a5fa 100%); height: 8px; border-radius: 4px; }
+        .role-transition { transition: all 0.15s ease; }
+        .audit-entry { border-left: 3px solid transparent; }
+        .audit-entry:hover { border-left-color: #3b82f6; background-color: #f8fafc; }
+        /* subtle card style */
+        .card-hover { transition: box-shadow 0.2s; }
+        .card-hover:hover { box-shadow: 0 10px 25px -5px rgba(0,0,0,0.05), 0 8px 10px -6px rgba(0,0,0,0.02); }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-700 font-sans antialiased">
+
+<!-- ========== GLOBAL STATE SIMULATION (javascript) ========== -->
+<script>
+    (function() {
+        // ---------- Mock RBAC database ----------
+        const ROLES = {
+            ADMIN: 'admin',
+            INVESTOR: 'investor',
+            CAMPAIGNER: 'campaigner'
+        };
+
+        // what each role can see (very simplified RBAC rule set)
+        const PERMISSIONS = {
+            [ROLES.ADMIN]: {
+                canView: ['dashboard', 'approvals', 'audit', 'users', 'settings'],
+                canAct: ['approve', 'reject', 'edit-any', 'view-ledger-all'],
+            },
+            [ROLES.INVESTOR]: {
+                canView: ['dashboard', 'portfolio', 'ledger', 'payouts', 'statements'],
+                canAct: ['withdraw', 'view-ledger-own'],
+            },
+            [ROLES.CAMPAIGNER]: {
+                canView: ['dashboard', 'campaigns', 'submissions', 'disbursements'],
+                canAct: ['create-campaign', 'edit-own', 'upload-docs'],
+            }
+        };
+
+        // Mock database records
+        const mockDB = {
+            pendingApprovals: [
+                { id: 'CAMP-3321', name: 'Green Energy Solar', submittedBy: 'SolarTech', submitted: '2026-02-15', amount: '$450,000', risk: 'B' },
+                { id: 'CAMP-4420', name: 'Biotech Innovation', submittedBy: 'BioFuture', submitted: '2026-02-16', amount: '$1.2M', risk: 'A-' },
+                { id: 'CAMP-5519', name: 'Real Estate Fund II', submittedBy: 'UrbanDev', submitted: '2026-02-16', amount: '$3M', risk: 'BB' },
+            ],
+            auditLogs: [
+                { ts: '2026-02-17 09:22', user: 'alice@ufund', action: 'APPROVE_CAMPAIGN', resource: 'CAMP-3321', result: 'GRANTED' },
+                { ts: '2026-02-17 08:15', user: 'bob@ufund', action: 'INVEST_LEDGER', resource: 'INV-8872', result: 'SUCCESS' },
+                { ts: '2026-02-16 23:01', user: 'system', action: 'RECONCILE', resource: 'LEDGER', result: 'OK' },
+                { ts: '2026-02-16 18:30', user: 'carol@investor', action: 'LOGIN_2FA', resource: '', result: 'SUCCESS' },
+            ],
+            investorLedger: [
+                { date: '2026-02-15', type: 'Investment', asset: 'Solar Fund A', amount: '+$5,000', balance: '$27,450' },
+                { date: '2026-02-14', type: 'Dividend', asset: 'Bond ETF', amount: '+$83.42', balance: '$22,450' },
+                { date: '2026-02-12', type: 'Withdrawal', asset: 'Cash', amount: '-$2,000', balance: '$22,366.58' },
+                { date: '2026-02-10', type: 'Investment', asset: 'Tech Startup', amount: '+$10,000', balance: '$24,366.58' },
+            ],
+            campaignerCampaigns: [
+                { name: 'EcoCharge Station', status: 'active', raised: '$134,000', goal: '$500,000', end: '2026-04-01' },
+                { name: 'Community Wind', status: 'pending', raised: '$0', goal: '$750,000', end: 'draft' },
+                { name: 'Recycled Plastics', status: 'approved', raised: '$0', goal: '$250,000', end: '2026-05-12' },
+            ],
+            payouts: [
+                { date: '2026-02-15', campaign: 'Solar Fund A', amount: '$124.30', method: 'USDC' },
+                { date: '2026-02-01', campaign: 'Bond ETF', amount: '$83.42', method: 'Wire' },
+            ]
+        };
+
+        // ---------- Current session (default admin) ----------
+        window.__state = {
+            currentUser: { id: 'u1', name: 'Alex Admin', role: ROLES.ADMIN, email: 'admin@ufund.io' },
+            roles: ROLES,
+            permissions: PERMISSIONS,
+            db: mockDB,
+        };
+
+        // helper to check if current user has permission to view a feature (UI rendering)
+        window.__canView = (feature) => {
+            const role = window.__state.currentUser.role;
+            return PERMISSIONS[role]?.canView.includes(feature) ?? false;
+        };
+
+        // helper to check if action allowed
+        window.__canAct = (action) => {
+            const role = window.__state.currentUser.role;
+            return PERMISSIONS[role]?.canAct.includes(action) ?? false;
+        };
+
+        // ---------- simple role switcher (for demo) ----------
+        window.__setRole = (role) => {
+            const names = { admin: 'Alex Admin', investor: 'Isabella Investor', campaigner: 'Chris Campaigner' };
+            const emails = { admin: 'admin@ufund.io', investor: 'isabella@investor.io', campaigner: 'chris@venture.io' };
+            window.__state.currentUser = {
+                id: 'u' + Math.random(),
+                name: names[role] || 'User',
+                role: role,
+                email: emails[role] || 'user@ufund.io'
+            };
+            // re-render whole UI (we trigger by updating the whole page container via vanilla JS)
+            renderApp();
+        };
+    })();
+</script>
+
+<!-- ========== MAIN APP CONTAINER (rendered dynamically) ========== -->
+<div id="app-root" class="min-h-screen flex flex-col">
+    <!-- the entire dynamic ui will be injected here -->
+</div>
+
+<!-- ========== TEMPLATES / RENDER FUNCTION ========== -->
+<script>
+    function renderApp() {
+        const root = document.getElementById('app-root');
+        const state = window.__state;
+        const user = state.currentUser;
+        const role = user.role;
+        const db = state.db;
+
+        // Helper to conditionally show blocks
+        const show = (feature) => window.__canView(feature) ? '' : 'hidden';
+
+        // Helper to generate status badge class
+        const statusBadge = (status) => {
+            if (status === 'approved') return 'bg-emerald-100 text-emerald-800';
+            if (status === 'active') return 'bg-blue-100 text-blue-800';
+            if (status === 'pending') return 'bg-amber-100 text-amber-800';
+            if (status === 'rejected') return 'bg-rose-100 text-rose-800';
+            return 'bg-slate-100 text-slate-600';
+        };
+
+        // ----- render header with role switcher (common for all) -----
+        const header = `
+            <header class="bg-white border-b border-slate-200 px-6 py-3 flex items-center justify-between">
+                <div class="flex items-center gap-3">
+                    <div class="w-8 h-8 bg-indigo-600 rounded-lg flex items-center justify-center text-white font-bold text-lg">U</div>
+                    <span class="font-semibold text-lg text-slate-800">UFUND · <span class="text-indigo-600">${role.charAt(0).toUpperCase() + role.slice(1)}</span></span>
+                    <span class="ml-2 text-xs bg-slate-100 px-2 py-1 rounded-full text-slate-500">v2.8 · compliance</span>
+                </div>
+                <div class="flex items-center gap-3">
+                    <span class="text-sm text-slate-500 hidden sm:block">${user.email}</span>
+                    <div class="flex gap-1 border rounded-lg p-1 bg-slate-50">
+                        <button onclick="__setRole('admin')" class="px-3 py-1 text-xs rounded-md ${role === 'admin' ? 'bg-indigo-600 text-white shadow' : 'hover:bg-slate-200'}">Admin</button>
+                        <button onclick="__setRole('investor')" class="px-3 py-1 text-xs rounded-md ${role === 'investor' ? 'bg-indigo-600 text-white shadow' : 'hover:bg-slate-200'}">Investor</button>
+                        <button onclick="__setRole('campaigner')" class="px-3 py-1 text-xs rounded-md ${role === 'campaigner' ? 'bg-indigo-600 text-white shadow' : 'hover:bg-slate-200'}">Campaigner</button>
+                    </div>
+                    <div class="w-8 h-8 rounded-full bg-slate-200 border-2 border-white flex items-center justify-center text-slate-500"><i class="far fa-user text-sm"></i></div>
+                </div>
+            </header>
+        `;
+
+        // ----- left navigation (RBAC aware) -----
+        const nav = `
+            <aside class="w-64 bg-white border-r border-slate-200 p-4 flex flex-col gap-1">
+                <div class="text-xs uppercase tracking-wider text-slate-400 font-semibold px-3 mb-2">Governance</div>
+                <a href="#" class="flex items-center gap-3 px-3 py-2 rounded-lg bg-indigo-50 text-indigo-700 font-medium"><i class="fas fa-chart-pie w-5"></i> Dashboard</a>
+                ${role === 'admin' ? `
+                    <a href="#" class="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-slate-50"><i class="fas fa-check-circle w-5 text-slate-400"></i> Approvals</a>
+                    <a href="#" class="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-slate-50"><i class="fas fa-history w-5 text-slate-400"></i> Audit Log</a>
+                    <a href="#" class="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-slate-50"><i class="fas fa-shield-alt w-5 text-slate-400"></i> Compliance</a>
+                ` : ''}
+                ${role === 'investor' ? `
+                    <a href="#" class="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-slate-50"><i class="fas fa-chart-line w-5 text-slate-400"></i> Portfolio</a>
+                    <a href="#" class="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-slate-50"><i class="fas fa-book w-5 text-slate-400"></i> Ledger</a>
+                    <a href="#" class="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-slate-50"><i class="fas fa-file-invoice w-5 text-slate-400"></i> Statements</a>
+                ` : ''}
+                ${role === 'campaigner' ? `
+                    <a href="#" class="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-slate-50"><i class="fas fa-bullhorn w-5 text-slate-400"></i> Campaigns</a>
+                    <a href="#" class="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-slate-50"><i class="fas fa-upload w-5 text-slate-400"></i> Submissions</a>
+                    <a href="#" class="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-slate-50"><i class="fas fa-hand-holding-usd w-5 text-slate-400"></i> Disbursements</a>
+                ` : ''}
+                <div class="border-t my-3"></div>
+                <div class="text-xs uppercase tracking-wider text-slate-400 font-semibold px-3 mb-2">System</div>
+                <a href="#" class="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-slate-50"><i class="fas fa-cog w-5 text-slate-400"></i> Settings</a>
+                <a href="#" class="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-slate-50"><i class="fas fa-question-circle w-5 text-slate-400"></i> Support</a>
+            </aside>
+        `;
+
+        // ----- main content area (completely role-dependent) -----
+        let mainContent = '';
+
+        if (role === 'admin') {
+            mainContent = `
+                <div class="p-6 max-w-7xl">
+                    <h1 class="text-2xl font-semibold text-slate-800 mb-1">Governance overview</h1>
+                    <p class="text-sm text-slate-500 mb-6">Monitor approvals, audit trail & risk · last sync 2 min ago</p>
+
+                    <!-- Stats cards -->
+                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+                        <div class="bg-white rounded-xl p-5 border shadow-sm card-hover"><span class="text-slate-400 text-sm">Pending approvals</span><div class="text-2xl font-bold">${db.pendingApprovals.length}</div></div>
+                        <div class="bg-white rounded-xl p-5 border shadow-sm card-hover"><span class="text-slate-400 text-sm">Open audits</span><div class="text-2xl font-bold">3</div></div>
+                        <div class="bg-white rounded-xl p-5 border shadow-sm card-hover"><span class="text-slate-400 text-sm">Total exposure</span><div class="text-2xl font-bold">$14.2M</div></div>
+                        <div class="bg-white rounded-xl p-5 border shadow-sm card-hover"><span class="text-slate-400 text-sm">Flags (risk)</span><div class="text-2xl font-bold text-amber-600">2</div></div>
+                    </div>
+
+                    <!-- Pending approvals table (admin action zone) -->
+                    <div class="bg-white rounded-xl border shadow-sm mb-8">
+                        <div class="px-6 py-4 border-b flex justify-between items-center">
+                            <h2 class="font-semibold">Pending campaign approvals</h2>
+                            <span class="text-xs bg-slate-100 px-3 py-1 rounded-full">requires 2FA</span>
+                        </div>
+                        <div class="overflow-x-auto">
+                            <table class="w-full text-sm">
+                                <thead class="bg-slate-50 text-slate-500 text-xs">
+                                    <tr><th class="px-6 py-3 text-left">ID</th><th class="px-6 py-3 text-left">Campaign</th><th class="px-6 py-3 text-left">Submitted</th><th class="px-6 py-3 text-left">Amount</th><th class="px-6 py-3 text-left">Risk</th><th class="px-6 py-3"></th></tr>
+                                </thead>
+                                <tbody>
+                                    ${db.pendingApprovals.map(item => `
+                                        <tr class="border-t hover:bg-slate-50/50">
+                                            <td class="px-6 py-3 font-mono text-xs">${item.id}</td>
+                                            <td class="px-6 py-3 font-medium">${item.name}</td>
+                                            <td class="px-6 py-3">${item.submitted}</td>
+                                            <td class="px-6 py-3">${item.amount}</td>
+                                            <td class="px-6 py-3"><span class="bg-slate-100 px-2 py-1 rounded-full text-xs">${item.risk}</span></td>
+                                            <td class="px-6 py-3 text-right">
+                                                <button onclick="simulateAction('approved', '${item.id}')" class="text-emerald-700 hover:bg-emerald-50 px-3 py-1 rounded text-sm font-medium"><i class="fas fa-check mr-1"></i>Approve</button>
+                                                <button onclick="simulateAction('rejected', '${item.id}')" class="text-rose-700 hover:bg-rose-50 px-3 py-1 rounded text-sm font-medium ml-2"><i class="fas fa-times mr-1"></i>Reject</button>
+                                            </td>
+                                        </tr>
+                                    `).join('')}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <!-- Audit log (data heavy) -->
+                    <div class="bg-white rounded-xl border shadow-sm">
+                        <div class="px-6 py-4 border-b"><h2 class="font-semibold">Audit trail · immutable</h2></div>
+                        <div class="p-2">
+                            ${db.auditLogs.map(log => `
+                                <div class="audit-entry flex items-start gap-3 px-4 py-2 text-xs font-mono border-b last:border-0">
+                                    <span class="text-slate-400 w-28">${log.ts}</span>
+                                    <span class="bg-slate-100 px-2 rounded-full w-24 text-center">${log.user}</span>
+                                    <span class="text-indigo-600 w-30">${log.action}</span>
+                                    <span class="text-slate-500 flex-1">${log.resource}</span>
+                                    <span class="text-emerald-600">${log.result}</span>
+                                </div>
+                            `).join('')}
+                        </div>
+                    </div>
+                </div>
+            `;
+        } else if (role === 'investor') {
+            mainContent = `
+                <div class="p-6 max-w-7xl">
+                    <h1 class="text-2xl font-semibold text-slate-800 mb-1">Welcome back, Isabella</h1>
+                    <p class="text-sm text-slate-500 mb-6">Portfolio summary · last transaction today 09:24</p>
+
+                    <!-- investor cards (read-heavy, data accuracy) -->
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
+                        <div class="bg-white rounded-xl p-5 border shadow-sm"><span class="text-slate-400 text-sm">Total invested</span><div class="text-2xl font-bold">$27,450.00</div></div>
+                        <div class="bg-white rounded-xl p-5 border shadow-sm"><span class="text-slate-400 text-sm">Available to withdraw</span><div class="text-2xl font-bold">$4,221.42</div></div>
+                        <div class="bg-white rounded-xl p-5 border shadow-sm"><span class="text-slate-400 text-sm">Pending dividends</span><div class="text-2xl font-bold">$132.80</div></div>
+                    </div>
+
+                    <!-- placeholder chart / allocation -->
+                    <div class="bg-white p-5 rounded-xl border shadow-sm mb-8">
+                        <div class="flex justify-between items-center mb-4"><h2 class="font-semibold">Asset allocation</h2><span class="text-xs text-slate-400">based on ledger</span></div>
+                        <div class="space-y-3">
+                            <div><div class="flex justify-between text-sm"><span>Equities</span><span>45%</span></div><div class="chart-bar w-full mt-1" style="width:45%"></div></div>
+                            <div><div class="flex justify-between text-sm"><span>Bonds</span><span>30%</span></div><div class="chart-bar w-full mt-1" style="width:30%"></div></div>
+                            <div><div class="flex justify-between text-sm"><span>Real Estate</span><span>15%</span></div><div class="chart-bar w-full mt-1" style="width:15%"></div></div>
+                            <div><div class="flex justify-between text-sm"><span>Crypto</span><span>10%</span></div><div class="chart-bar w-full mt-1" style="width:10%"></div></div>
+                        </div>
+                    </div>
+
+                    <!-- Ledger (financial accuracy first) -->
+                    <div class="bg-white rounded-xl border shadow-sm">
+                        <div class="px-6 py-4 border-b flex"><h2 class="font-semibold">Investment ledger</h2></div>
+                        <table class="w-full text-sm">
+                            <thead class="bg-slate-50 text-slate-500 text-xs"><tr><th class="px-6 py-3 text-left">Date</th><th class="px-6 py-3 text-left">Type</th><th class="px-6 py-3 text-left">Asset</th><th class="px-6 py-3 text-left">Amount</th><th class="px-6 py-3 text-left">Balance</th></tr></thead>
+                            <tbody>${db.investorLedger.map(l => `<tr class="border-t"><td class="px-6 py-3">${l.date}</td><td class="px-6 py-3">${l.type}</td><td class="px-6 py-3">${l.asset}</td><td class="px-6 py-3 ${l.amount.startsWith('+') ? 'text-emerald-600' : 'text-rose-500'}">${l.amount}</td><td class="px-6 py-3">${l.balance}</td></tr>`).join('')}</tbody>
+                        </table>
+                    </div>
+                    <!-- recent payouts -->
+                    <div class="mt-6 bg-white rounded-xl border shadow-sm p-5">
+                        <h3 class="font-semibold mb-2 text-sm">Recent payouts</h3>
+                        ${db.payouts.map(p => `<div class="flex justify-between text-sm border-b py-2"><span>${p.date} · ${p.campaign}</span><span>${p.amount} via ${p.method}</span></div>`).join('')}
+                    </div>
+                </div>
+            `;
+        } else { // campaigner
+            mainContent = `
+                <div class="p-6 max-w-7xl">
+                    <h1 class="text-2xl font-semibold text-slate-800 mb-1">My campaigns</h1>
+                    <p class="text-sm text-slate-500 mb-6">Track submissions, approvals, and funding status</p>
+                    <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-8">
+                        <div class="bg-white rounded-xl p-5 border shadow-sm"><span class="text-slate-400 text-sm">Active campaigns</span><div class="text-2xl font-bold">1</div></div>
+                        <div class="bg-white rounded-xl p-5 border shadow-sm"><span class="text-slate-400 text-sm">Pending approval</span><div class="text-2xl font-bold">1</div></div>
+                        <div class="bg-white rounded-xl p-5 border shadow-sm"><span class="text-slate-400 text-sm">Total raised</span><div class="text-2xl font-bold">$134k</div></div>
+                        <div class="bg-white rounded-xl p-5 border shadow-sm"><span class="text-slate-400 text-sm">Disbursements</span><div class="text-2xl font-bold">$24k</div></div>
+                    </div>
+
+                    <!-- campaigns with status badges (workflow transparency) -->
+                    <div class="bg-white rounded-xl border shadow-sm">
+                        <div class="px-6 py-4 border-b flex justify-between items-center">
+                            <h2 class="font-semibold">Your campaigns</h2>
+                            <button onclick="simulateAction('new-campaign')" class="bg-indigo-50 text-indigo-700 px-4 py-1.5 rounded-lg text-sm font-medium"><i class="fas fa-plus mr-1"></i>New campaign</button>
+                        </div>
+                        <table class="w-full text-sm">
+                            <thead class="bg-slate-50 text-slate-500 text-xs"><tr><th class="px-6 py-3 text-left">Campaign</th><th class="px-6 py-3 text-left">Status</th><th class="px-6 py-3 text-left">Raised</th><th class="px-6 py-3 text-left">Goal</th><th class="px-6 py-3 text-left">Ends</th><th class="px-6 py-3"></th></tr></thead>
+                            <tbody>${db.campaignerCampaigns.map(c => `
+                                <tr class="border-t">
+                                    <td class="px-6 py-3 font-medium">${c.name}</td>
+                                    <td class="px-6 py-3"><span class="text-xs px-2 py-1 rounded-full ${statusBadge(c.status)}">${c.status}</span></td>
+                                    <td class="px-6 py-3">${c.raised}</td>
+                                    <td class="px-6 py-3">${c.goal}</td>
+                                    <td class="px-6 py-3">${c.end}</td>
+                                    <td class="px-6 py-3 text-right"><button onclick="simulateAction('edit')" class="text-indigo-600 text-xs">manage</button></td>
+                                </tr>`).join('')}
+                            </tbody>
+                        </table>
+                    </div>
+                    <!-- submit docs prompt -->
+                    <div class="mt-6 bg-amber-50 border border-amber-200 rounded-xl p-5 flex justify-between items-center">
+                        <div><span class="font-medium">Pending documents required</span><p class="text-sm text-amber-700">Business verification needed for 'Community Wind'</p></div>
+                        <button onclick="simulateAction('upload')" class="bg-white border px-4 py-2 rounded-lg text-sm shadow-sm">Upload <i class="fas fa-arrow-right ml-1"></i></button>
+                    </div>
+                </div>
+            `;
+        }
+
+        // combine layout
+        root.innerHTML = `
+            <div class="flex flex-col h-screen">
+                ${header}
+                <div class="flex flex-1 overflow-hidden">
+                    ${nav}
+                    <main class="flex-1 overflow-y-auto bg-slate-50/80">
+                        ${mainContent}
+                    </main>
+                </div>
+            </div>
+        `;
+    }
+
+    // simulate action (toast / console)
+    window.simulateAction = (action, id) => {
+        console.log(`[ACTION] ${action} on ${id || 'item'} — API call simulated`);
+        alert(`✅ Action '${action}' ${id ? 'for '+id : ''} (demo) – see console.`);
+        // In real life: call API, then refresh RBAC state.
+    };
+
+    // initial render
+    window.onload = renderApp;
+</script>
+
+<!-- ensure that any role switch re-executes render -->
+</body>
+</html>
